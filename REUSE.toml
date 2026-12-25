@@ -260,3 +260,26 @@ path = "scripts/notices-upstream/wravery-webview2-rs-LICENSE"
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright (c) 2021 Bill Avery"
 SPDX-License-Identifier = "MIT"
+
+# Our fork's skills catalog: our own normal-tests skill and the catalog README.
+[[annotations]]
+path = [
+    ".agents/skills/README.md",
+    ".agents/skills/normal-tests/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright 2026 River Pilot fork contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Adapted from EL4CTEO/fast-anything (https://github.com/EL4CTEO/fast-anything),
+# licensed Apache-2.0 or MIT at your option; the River Pilot CLI note was added.
+[[annotations]]
+path = [
+    ".agents/skills/fast-anything/**",
+    ".agents/skills/fast-optimize/**",
+    ".agents/skills/fast-resources/**",
+    ".agents/skills/fast-verify/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright (c) 2026 EL4CTEO"
+SPDX-License-Identifier = "Apache-2.0"

@@ -64,6 +64,16 @@ let container: HTMLDivElement;
 let root: Root;
 const focus = HTMLElement.prototype.focus;
 const fail = vi.fn();
+/** A promise the test settles itself, for a `set_config` call that stays in flight. */
+function deferred() {
+  let resolve!: (value: object) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<object>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 const transcripts = createTranscriptCache(async () => ({
   threadId: thread.id,
   items: [],
@@ -420,6 +430,7 @@ it('turns an enabled skill off in disabledSkills and reports a failed save', asy
     patch: { disabledSkills: ['other'] },
   });
   expect(fail).toHaveBeenCalledWith(new Error('disk full'));
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
 });
 
 it('marks a project-disabled skill disabled by project and keeps its switch off', async () => {
@@ -436,7 +447,9 @@ it('marks a project-disabled skill disabled by project and keeps its switch off'
     root.render(
       <ThreadChat
         thread={projectThread}
-        details={{ prs: [], stats: stats({ used: 50_000, window: 200_000, estimated: false }) } as never}
+        details={
+          { prs: [], stats: stats({ used: 50_000, window: 200_000, estimated: false }) } as never
+        }
         transcripts={transcripts}
         controlItems={[]}
         queued={[]}
@@ -461,4 +474,91 @@ it('marks a project-disabled skill disabled by project and keeps its switch off'
   expect(toggle.getAttribute('aria-checked')).toBe('false');
   expect(toggle.disabled).toBe(true);
   expect(toggle.title).toMatch(/disabledSkillsByProject/);
+});
+
+it('keeps both skills when a second toggle is saved before the first finishes', async () => {
+  const first = deferred();
+  vi.mocked(apiAct).mockImplementationOnce(() => first.promise);
+  const opened = await openSkillsList();
+  const switchFor = (name: string) =>
+    [...opened.querySelectorAll('li')]
+      .find((row) => row.textContent?.startsWith(name))!
+      .querySelector<HTMLButtonElement>('button[role="switch"]')!;
+  await act(async () => switchFor('other').click());
+  expect(apiAct).toHaveBeenCalledTimes(1);
+  expect(apiAct).toHaveBeenNthCalledWith(1, {
+    action: 'set_config',
+    patch: { disabledSkills: ['other'] },
+  });
+  await act(async () => switchFor('demo').click());
+  await act(async () => first.resolve({}));
+  const written = vi
+    .mocked(apiAct)
+    .mock.calls.map(
+      ([action]) => (action as { patch?: { disabledSkills?: string[] } }).patch?.disabledSkills,
+    );
+  expect(written.at(-1)).toEqual(['other', 'demo']);
+  expect(switchFor('other').getAttribute('aria-checked')).toBe('false');
+  expect(switchFor('demo').getAttribute('aria-checked')).toBe('false');
+  expect(fail).not.toHaveBeenCalled();
+});
+
+it('shows a toggled skill disabled before its save finishes and rolls it back on failure', async () => {
+  const save = deferred();
+  vi.mocked(apiAct).mockImplementationOnce(() => save.promise);
+  const opened = await openSkillsList();
+  const other = [...opened.querySelectorAll('li')]
+    .find((row) => row.textContent?.startsWith('other'))!
+    .querySelector<HTMLButtonElement>('button[role="switch"]')!;
+  await act(async () => other.click());
+  expect(other.getAttribute('aria-checked')).toBe('false');
+  await act(async () => save.reject(new Error('disk full')));
+  expect(fail).toHaveBeenCalledWith(new Error('disk full'));
+  expect(other.getAttribute('aria-checked')).toBe('true');
+  expect(apiAct).toHaveBeenCalledTimes(1);
+});
+
+it('saves the combined list when the first of two quick toggles fails', async () => {
+  const first = deferred();
+  vi.mocked(apiAct).mockImplementationOnce(() => first.promise);
+  const opened = await openSkillsList();
+  const switchFor = (name: string) =>
+    [...opened.querySelectorAll('li')]
+      .find((row) => row.textContent?.startsWith(name))!
+      .querySelector<HTMLButtonElement>('button[role="switch"]')!;
+  await act(async () => switchFor('other').click());
+  await act(async () => switchFor('demo').click());
+  await act(async () => first.reject(new Error('first failed')));
+  expect(fail).toHaveBeenCalledWith(new Error('first failed'));
+  expect(apiAct).toHaveBeenCalledTimes(2);
+  expect(apiAct).toHaveBeenNthCalledWith(2, {
+    action: 'set_config',
+    patch: { disabledSkills: ['other', 'demo'] },
+  });
+  expect(switchFor('other').getAttribute('aria-checked')).toBe('false');
+  expect(switchFor('demo').getAttribute('aria-checked')).toBe('false');
+});
+
+it('does not let a config update during a pending save drop a newer toggle', async () => {
+  const first = deferred();
+  vi.mocked(apiAct).mockImplementationOnce(() => first.promise);
+  const opened = await openSkillsList();
+  const switchFor = (name: string) =>
+    [...opened.querySelectorAll('li')]
+      .find((row) => row.textContent?.startsWith(name))!
+      .querySelector<HTMLButtonElement>('button[role="switch"]')!;
+  await act(async () => switchFor('other').click());
+  await act(async () => switchFor('demo').click());
+  // The host's broadcast of the first save arrives while the second toggle waits.
+  await render(
+    { used: 50_000, window: 200_000, estimated: false },
+    { ...defaultConfig, disabledSkills: ['other'] },
+  );
+  await act(async () => first.resolve({}));
+  expect(apiAct).toHaveBeenCalledTimes(2);
+  expect(apiAct).toHaveBeenNthCalledWith(2, {
+    action: 'set_config',
+    patch: { disabledSkills: ['other', 'demo'] },
+  });
+  expect(switchFor('demo').getAttribute('aria-checked')).toBe('false');
 });

@@ -270,6 +270,7 @@ import {
   useComposerDraft,
   useComposerPosition,
 } from './composerDrafts';
+import { useDisabledSkillsSetting } from './disabledSkills';
 import { peerThreadsStore, rowsStore } from './rows';
 import {
   OPEN_MACHINE_FILE,
@@ -563,10 +564,11 @@ function ThreadChatInner({
   const { docs, skills } = context ?? noContext;
   // Effective disabled skills: the live global list plus the project list the
   // host reported with the thread's context.
-  const globalDisabled = useMemo(
-    () => new Set((config.disabledSkills ?? []).map((name) => name.trim())),
-    [config.disabledSkills],
+  const { names: globalDisabledNames, toggle: toggleSkill } = useDisabledSkillsSetting(
+    config.disabledSkills,
+    fail,
   );
+  const globalDisabled = useMemo(() => new Set(globalDisabledNames), [globalDisabledNames]);
   const projectDisabled = useMemo(
     () =>
       new Set(
@@ -760,17 +762,6 @@ function ThreadChatInner({
     ownerOffline,
     disabled: skills.length - enabledSkills.length,
   });
-  const toggleSkill = useCallback(
-    (name: string, disable: boolean) => {
-      const current = config.disabledSkills ?? [];
-      const next = current.filter((entry) => entry.trim() !== name);
-      if (disable) next.push(name);
-      act({ action: 'set_config', patch: { disabledSkills: next } }).catch((error: unknown) =>
-        fail(error),
-      );
-    },
-    [config.disabledSkills, fail],
-  );
   const query = completion ? draft.slice(completion.start + 1, completion.end) : '';
   const mentionOpen = completion?.kind === 'thread';
   const files = useFileMatches(thread, mentionOpen ? query : undefined, fail);

@@ -550,6 +550,7 @@ fn settings(cwd: &Path) -> Settings {
         slurp: Duration::from_millis(20),
         heartbeat: Duration::from_secs(600),
         optional_skills: Vec::new(),
+        disabled_skills: Vec::new(),
         web_search: Some(HostedSearch::default()),
         read_only: false,
         release_after: None,

@@ -700,15 +700,22 @@ fn peer_skills(core: &Core, id: &str) -> Result<Vec<Skill>> {
     if thread.remote.is_some() {
         return Ok(Vec::new());
     }
-    let optional = crate::tools::optional_skills(&state.config.lock());
+    let (optional, disabled) = {
+        let config = state.config.lock();
+        (
+            crate::tools::optional_skills(&config),
+            config.disabled_skills_for(std::path::Path::new(&thread.cwd)),
+        )
+    };
     let executor = river_pilot_harness::ops::LocalExecutor::new(
         state.root.join("captures").join(id),
         crate::user_context::skill_roots(),
         Vec::new(),
     );
     let discovery = executor.discover_sync(std::path::Path::new(&thread.cwd))?;
+    let skills = river_pilot_harness::skills::with_optional(discovery.skills, &optional)?;
     Ok(
-        river_pilot_harness::skills::with_optional(discovery.skills, &optional)?
+        river_pilot_harness::skills::without_disabled(skills, &disabled)
             .into_iter()
             .map(|skill| Skill {
                 name: skill.name,

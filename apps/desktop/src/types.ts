@@ -1649,6 +1649,10 @@ export interface Config {
   };
   keepAwake: boolean;
   warpStyling: boolean;
+  /** Skill names the agent must not list or load, in every workspace (`disabledSkills` in config.toml). */
+  disabledSkills: string[];
+  /** Skill names disabled per repository root (`[disabledSkillsByProject]` in config.toml). */
+  disabledSkillsByProject: Record<string, string[]>;
   /** Opt-in interactive HTML page replies (`river-pilot.reply`) and `interactive-page` skill. */
   pageReplies: boolean;
   /** Experimental Daily page. */
@@ -1986,6 +1990,8 @@ export const defaultConfig: Config = {
   },
   keepAwake: true,
   warpStyling: false,
+  disabledSkills: [],
+  disabledSkillsByProject: {},
   pageReplies: false,
   daily: false,
   pigeonPost: false,
@@ -2126,6 +2132,9 @@ export interface Skill {
   name: string;
   path: string;
   description: string;
+  /** Set by the host when the skill is disabled in `disabledSkills` or in this project's list. */
+  disabled?: boolean;
+  disabledBy?: 'global' | 'project' | 'both' | null;
 }
 export interface InvalidSkill {
   path: string;

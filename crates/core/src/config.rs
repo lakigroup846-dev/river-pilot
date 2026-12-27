@@ -267,6 +267,14 @@ pub struct Config {
     /// Give agents the `style_warp` tool and list the `warp-style` skill.
     /// Applies to each thread's next turn.
     pub warp_styling: bool,
+    /// Skill names the agent must not list or load, in every workspace
+    /// (`disabledSkills` in `config.toml`).
+    pub disabled_skills: Vec<String>,
+    /// Skill names disabled in one project, keyed by the repository's root
+    /// (the primary checkout, so every worktree of the repository matches it):
+    /// `[disabledSkillsByProject]` in `config.toml`, each key a path and each
+    /// value a list of skill names.
+    pub disabled_skills_by_project: BTreeMap<String, Vec<String>>,
     /// Let interactive HTML previews propose replies to the open thread on
     /// click and list the optional `interactive-page` skill on each thread's
     /// next turn. Off by default.
@@ -1709,6 +1717,129 @@ impl Config {
         config.keep_awake = false;
         config
     }
+
+    /// `disabledSkills`, trimmed and without duplicates or empty names.
+    pub fn global_disabled_skills(&self) -> Vec<String> {
+        self.disabled_skills
+            .iter()
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// Skill names disabled for `workspace`: `disabledSkills` plus the entry
+    /// of `disabledSkillsByProject` for the root of the repository containing
+    /// it, sorted and without duplicates.
+    pub fn disabled_skills_for(&self, workspace: &Path) -> Vec<String> {
+        let mut names: BTreeSet<String> = self.global_disabled_skills().into_iter().collect();
+        if !self.disabled_skills_by_project.is_empty() {
+            names.extend(self.project_disabled_skills_for(workspace));
+        }
+        names.into_iter().collect()
+    }
+
+    /// Skill names disabled in `workspace`'s project alone, from
+    /// `disabledSkillsByProject`, sorted and without duplicates.
+    pub fn project_disabled_skills_for(&self, workspace: &Path) -> Vec<String> {
+        if self.disabled_skills_by_project.is_empty() {
+            return Vec::new();
+        }
+        let Some(root) = repository_root(workspace) else {
+            return Vec::new();
+        };
+        let mut names = BTreeSet::new();
+        for (project, skills) in &self.disabled_skills_by_project {
+            if !same_root(project, &root) {
+                continue;
+            }
+            names.extend(
+                skills
+                    .iter()
+                    .map(|name| name.trim())
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+        names.into_iter().collect()
+    }
+}
+
+/// `workspace`'s canonical path, or as given when it cannot be resolved.
+fn canonical_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path)
+        .map(river_pilot_installer::ipc::strip_windows_verbatim)
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Whether a `disabledSkillsByProject` key names `root`.
+fn same_root(key: &str, root: &Path) -> bool {
+    let key = key.trim();
+    if key.is_empty() {
+        return false;
+    }
+    let key = crate::machine::expand_home(key);
+    canonical_path(Path::new(&key)) == canonical_path(root)
+}
+
+/// The root of the git repository containing `workspace`, found without
+/// running git: the nearest ancestor with a `.git` directory, or with a `.git`
+/// file (linked worktree or separate git dir). A linked worktree resolves
+/// through its gitdir's `commondir` to the primary checkout's `.git`
+/// directory, so all worktrees of a repository share one root. `None` outside
+/// a git repository.
+pub fn repository_root(workspace: &Path) -> Option<PathBuf> {
+    let absolute = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    for dir in absolute.ancestors() {
+        let dot_git = dir.join(".git");
+        let Ok(meta) = std::fs::metadata(&dot_git) else {
+            continue;
+        };
+        if meta.is_dir() {
+            return Some(canonical_path(dir));
+        }
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&dot_git) else {
+            continue;
+        };
+        let Some(gitdir) = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        else {
+            continue;
+        };
+        let gitdir = {
+            let gitdir = Path::new(gitdir.trim());
+            canonical_path(&if gitdir.is_absolute() {
+                gitdir.to_path_buf()
+            } else {
+                dir.join(gitdir)
+            })
+        };
+        let common = match std::fs::read_to_string(gitdir.join("commondir")) {
+            Ok(common) if !common.trim().is_empty() => {
+                let common = Path::new(common.trim());
+                canonical_path(&if common.is_absolute() {
+                    common.to_path_buf()
+                } else {
+                    gitdir.join(common)
+                })
+            }
+            _ => gitdir.clone(),
+        };
+        if let Some(root) = crate::project::primary_checkout(&common.to_string_lossy()) {
+            return Some(canonical_path(Path::new(&root)));
+        }
+        // A git directory not named `.git` (a separate git dir, or a
+        // submodule's): the checkout holding the `.git` file is this
+        // repository's own root.
+        return Some(canonical_path(dir));
+    }
+    None
 }
 
 impl Default for Config {
@@ -1818,6 +1949,8 @@ impl Default for Config {
             legacy_remote_control: serde::de::IgnoredAny,
             keep_awake: true,
             warp_styling: false,
+            disabled_skills: Vec::new(),
+            disabled_skills_by_project: BTreeMap::new(),
             page_replies: false,
             daily: false,
             nudge: Nudge::default(),

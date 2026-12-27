@@ -15212,3 +15212,73 @@ async fn a_tools_answer_leaves_out_what_the_thread_waits_for() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn thread_context_marks_disabled_skills_and_says_where_they_are_disabled() -> Result<()> {
+    let (root, core) = core()?;
+    let repo = root.path().join("repo");
+    fs_err::create_dir_all(repo.join(".git"))?;
+    for name in ["blocked-global", "blocked-project", "blocked-both", "open"] {
+        let dir = repo.join(".agents/skills").join(name);
+        fs_err::create_dir_all(&dir)?;
+        fs_err::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {name} skill\n---\n{name} body\n"),
+        )?;
+    }
+    let thread_id = uuid::Uuid::new_v4().to_string();
+    core.state.store.lock().create(
+        &thread_id,
+        "Skills context",
+        crate::model::Workspace {
+            cwd: repo.to_string_lossy().into_owned(),
+            repository: None,
+            branch: None,
+            head: None,
+            dirty: false,
+            observed_at: String::new(),
+            remote: None,
+        },
+    )?;
+    {
+        let mut config = core.state.config.lock();
+        config.disabled_skills = vec![
+            "blocked-global".into(),
+            "blocked-both".into(),
+            " blocked-global ".into(),
+        ];
+        config.disabled_skills_by_project.insert(
+            fs_err::canonicalize(&repo)?.to_string_lossy().into_owned(),
+            vec!["blocked-project".into(), "blocked-both".into()],
+        );
+    }
+    let context = handle(
+        &core,
+        Actor::User,
+        Request::Backend {
+            method: "context".into(),
+            params: json!({"threadId": thread_id}),
+        },
+    )
+    .await?;
+    let skills = context["skills"].as_array().expect("skills list");
+    let skill = |name: &str| {
+        skills
+            .iter()
+            .find(|skill| skill["name"] == name)
+            .unwrap_or_else(|| panic!("{name} missing from {context}"))
+    };
+    for (name, by) in [
+        ("blocked-global", "global"),
+        ("blocked-project", "project"),
+        ("blocked-both", "both"),
+    ] {
+        let entry = skill(name);
+        assert_eq!(entry["disabled"], json!(true), "{name}: {entry}");
+        assert_eq!(entry["disabledBy"], json!(by), "{name}: {entry}");
+    }
+    let open = skill("open");
+    assert_eq!(open["disabled"], json!(false), "{open}");
+    assert_eq!(open["disabledBy"], Value::Null, "{open}");
+    Ok(())
+}

@@ -109,3 +109,23 @@ It leaves alone:
 River Pilot hands the default browser only an `http` or `https` address with a
 host, checked on the host side before it opens anything. It refuses any other,
 and tells the thread's agent, never you.
+
+## Disabled skills
+
+`disabledSkills` in `config.toml` hides skills from every thread's agent: they
+leave the skills list in the system prompt and `/` completions, and `skill_use`
+answers that the skill is disabled. The skills list in the context popover still
+shows them, crossed out, with a switch that adds or removes the name.
+
+```toml
+disabledSkills = ["chief-of-staff"]
+
+[disabledSkillsByProject]
+"/home/you/projects/demo" = ["ship"]
+```
+
+`[disabledSkillsByProject]` disables skills in one repository only. Each key is
+the repository's root, the folder holding its `.git` entry (the primary
+checkout), so every worktree of that repository inherits its list. What is
+disabled in a thread is the union of both lists. A change applies from the
+thread's next turn, which starts a new session for the thread.

@@ -561,6 +561,35 @@ function ThreadChatInner({
   }, [items, queued, outbox, history.loaded]);
   const [context, setContext] = useState<ThreadContext>();
   const { docs, skills } = context ?? noContext;
+  // Effective disabled skills: the live global list plus the project list the
+  // host reported with the thread's context.
+  const globalDisabled = useMemo(
+    () => new Set((config.disabledSkills ?? []).map((name) => name.trim())),
+    [config.disabledSkills],
+  );
+  const projectDisabled = useMemo(
+    () =>
+      new Set(
+        skills
+          .filter((skill) => skill.disabledBy === 'project' || skill.disabledBy === 'both')
+          .map((skill) => skill.name),
+      ),
+    [skills],
+  );
+  const disabledSkills = useMemo(
+    () =>
+      new Set(
+        skills
+          .filter((skill) => globalDisabled.has(skill.name) || projectDisabled.has(skill.name))
+          .map((skill) => skill.name),
+      ),
+    [skills, globalDisabled, projectDisabled],
+  );
+  const enabledSkills = useMemo(
+    () => skills.filter((skill) => !disabledSkills.has(skill.name)),
+    [skills, disabledSkills],
+  );
+  const projectDisabledKey = JSON.stringify(config.disabledSkillsByProject ?? {});
   const [showSkills, setShowSkills] = useState(false);
   const [completion, setCompletion] = useState<Completion>();
   const directory = useContext(ThreadDirectory);
@@ -721,15 +750,27 @@ function ThreadChatInner({
       current = false;
       window.clearTimeout(retry);
     };
-  }, [thread.id, thread.cwd, thread.remote, setupState, provisional, fail]);
+  }, [thread.id, thread.cwd, thread.remote, setupState, provisional, fail, projectDisabledKey]);
   const mentions = new Set(slashMentions(draft));
-  const mentioned = skills.filter((skill) => mentions.has(skill.name));
+  const mentioned = enabledSkills.filter((skill) => mentions.has(skill.name));
   const skillsSummary = contextSummary({
     context,
     loaded: stats ? docs.length + read.size : undefined,
     attached: mentioned.length,
     ownerOffline,
+    disabled: skills.length - enabledSkills.length,
   });
+  const toggleSkill = useCallback(
+    (name: string, disable: boolean) => {
+      const current = config.disabledSkills ?? [];
+      const next = current.filter((entry) => entry.trim() !== name);
+      if (disable) next.push(name);
+      act({ action: 'set_config', patch: { disabledSkills: next } }).catch((error: unknown) =>
+        fail(error),
+      );
+    },
+    [config.disabledSkills, fail],
+  );
   const query = completion ? draft.slice(completion.start + 1, completion.end) : '';
   const mentionOpen = completion?.kind === 'thread';
   const files = useFileMatches(thread, mentionOpen ? query : undefined, fail);
@@ -745,7 +786,7 @@ function ThreadChatInner({
   const completions: CompletionOption[] = !completion
     ? []
     : completion.kind === 'skill'
-      ? matchSkills(skills, query).map((skill): CompletionOption => ({
+      ? matchSkills(enabledSkills, query).map((skill): CompletionOption => ({
           key: skill.path,
           kind: 'skill',
           label: `/${skill.name}`,
@@ -2342,7 +2383,7 @@ function ThreadChatInner({
               >
                 {completion.kind === 'skill' && (
                   <div className="completer-status" aria-hidden="true">
-                    {skillCountLabel(completions.length, skills.length, query)}
+                    {skillCountLabel(completions.length, enabledSkills.length, query)}
                   </div>
                 )}
                 <ul ref={completerList} className="slash-completer-list" role="presentation">
@@ -2671,6 +2712,9 @@ function ThreadChatInner({
               read={read}
               attached={mentioned}
               ownerOffline={ownerOffline}
+              disabledSkills={[...disabledSkills]}
+              projectDisabledSkills={[...projectDisabled]}
+              onToggleSkill={toggleSkill}
               open={openDocument}
               close={closeSkills}
             />

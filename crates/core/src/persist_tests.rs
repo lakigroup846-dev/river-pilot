@@ -3005,6 +3005,7 @@ fn harness_allows_silent_notices_but_requires_answers_to_work_requests() -> Resu
                 slurp: Duration::from_millis(10),
                 heartbeat: Duration::from_secs(600),
                 optional_skills: Vec::new(),
+                disabled_skills: Vec::new(),
                 web_search: None,
                 read_only: false,
                 release_after: None,

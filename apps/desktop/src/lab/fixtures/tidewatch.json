@@ -469,6 +469,8 @@
       },
       "updateChannel": null,
       "warpStyling": false,
+      "disabledSkills": [],
+      "disabledSkillsByProject": {},
       "pageReplies": false,
       "webSearch": {
         "baseUrl": "https://google.serper.dev",

@@ -516,6 +516,45 @@ fn a_steering_change_starts_a_new_session() -> Result<()> {
 }
 
 #[test]
+fn disabling_a_skill_starts_a_new_session_in_the_project_it_is_disabled_for() -> Result<()> {
+    let (_root, store, id) = store()?;
+    let mut thread = store.thread(&id)?;
+    fs_err::create_dir_all(std::path::Path::new(&thread.cwd).join(".git"))?;
+    let repo_root = fs_err::canonicalize(&thread.cwd)?;
+    let config = Config::default();
+    let enabled = crate::agent::TurnShape::of(&thread, &config);
+
+    let global = Config {
+        disabled_skills: vec!["plan".into()],
+        ..Config::default()
+    };
+    assert_ne!(
+        enabled,
+        crate::agent::TurnShape::of(&thread, &global),
+        "a global disabledSkills change restarts the session"
+    );
+
+    let mut project = Config::default();
+    project.disabled_skills_by_project.insert(
+        repo_root.to_string_lossy().into_owned(),
+        vec!["plan".into()],
+    );
+    assert_ne!(
+        enabled,
+        crate::agent::TurnShape::of(&thread, &project),
+        "a project entry for the thread's repository root restarts the session"
+    );
+    let other = tempfile::tempdir()?;
+    thread.cwd = other.path().to_string_lossy().into_owned();
+    assert_eq!(
+        crate::agent::TurnShape::of(&thread, &Config::default()),
+        crate::agent::TurnShape::of(&thread, &project),
+        "the project entry does not restart a thread in another checkout"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_persistent_thread_keeps_its_history_past_its_own_tick() -> Result<()> {
     let (_root, store, id) = store()?;
     let config = Config::default();

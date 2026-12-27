@@ -151,7 +151,10 @@ it('reports skills that failed to parse beside the ones that did', async () => {
   expect(broken[0].textContent).toContain('mapping values are not allowed');
 });
 
-async function renderWithSkills(skills: Skill[]) {
+async function renderWithSkills(
+  skills: Skill[],
+  config = defaultConfig,
+) {
   vi.mocked(backend).mockResolvedValueOnce({
     docs: [],
     skills,
@@ -174,7 +177,7 @@ async function renderWithSkills(skills: Skill[]) {
         detailsError=""
         save={vi.fn(async () => customThread)}
         fail={fail}
-        config={defaultConfig}
+        config={config}
         openPalette={vi.fn()}
       />,
     ),
@@ -480,4 +483,26 @@ it('ranks skill matches across all tiers, folds accents, and formats counts and 
   Object.defineProperty(fakeRow, 'offsetHeight', { value: 40 });
   fakeList.append(fakeRow);
   expect(completerPageStep(fakeList)).toBe(5);
+});
+
+it('omits disabled skills from slash completions and the count, while others stay', async () => {
+  const input = await renderWithSkills(
+    [
+      { name: 'alpha', path: '/skills/alpha', description: 'First utility' },
+      { name: 'beta', path: '/skills/beta', description: 'Second utility' },
+    ],
+    { ...defaultConfig, disabledSkills: ['alpha'] },
+  );
+  await typeDraft(input, '/');
+  const labels = [...container.querySelectorAll('[aria-label="Skill completions"] li strong')].map(
+    (node) => node.textContent,
+  );
+  expect(labels).toEqual(['/beta']);
+  expect(container.querySelector('.completer-status')?.textContent).toBe('1 skill');
+  await typeDraft(input, '/alpha');
+  expect(
+    [...container.querySelectorAll('[aria-label="Skill completions"] li strong')].map(
+      (node) => node.textContent,
+    ),
+  ).not.toContain('/alpha');
 });

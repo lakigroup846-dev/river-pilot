@@ -196,6 +196,18 @@ pub fn with_optional(skills: Vec<Skill>, names: &[String]) -> Result<Vec<Skill>>
     Ok(listed.into_values().collect())
 }
 
+/// `skills` without any whose name is listed in `disabled` (names are
+/// compared after trimming surrounding whitespace).
+pub fn without_disabled(skills: Vec<Skill>, disabled: &[String]) -> Vec<Skill> {
+    if disabled.is_empty() {
+        return skills;
+    }
+    skills
+        .into_iter()
+        .filter(|skill| !disabled.iter().any(|name| name.trim() == skill.name))
+        .collect()
+}
+
 /// Built-in skills, then skills in `user_roots`, then in `.agents/skills` and
 /// `.claude/skills` of `cwd` and its ancestors up to the enclosing git
 /// repository root (or `$HOME` outside a repository, never walking into `/` or
@@ -1134,6 +1146,24 @@ mod tests {
         read(&page[0].path).unwrap();
         assert!(with_optional(Vec::new(), &["executive-assistant".to_owned()]).is_err());
         assert!(with_optional(Vec::new(), &["missing".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn without_disabled_drops_only_named_skills() {
+        let skill = |name: &str| Skill {
+            name: name.to_owned(),
+            path: format!("/skills/{name}/SKILL.md"),
+            description: format!("{name} description"),
+        };
+        let skills = vec![skill("plan"), skill("ship"), skill("brief")];
+        let kept: Vec<String> = without_disabled(skills.clone(), &[" ship ".to_owned()])
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect();
+        assert_eq!(kept, ["plan", "brief"]);
+        assert_eq!(without_disabled(skills.clone(), &[]), skills);
+        assert!(without_disabled(skills.clone(), &["missing".to_owned()]).len() == 3);
+        assert!(without_disabled(Vec::new(), &["plan".to_owned()]).is_empty());
     }
 
     #[test]

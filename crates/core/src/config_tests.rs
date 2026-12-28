@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
+    path::Path,
     process::Command,
     sync::{
         Arc,
@@ -17,7 +18,7 @@ use river_pilot_harness::{Auto, Credential};
 
 use crate::config::{
     Config, Editor, EnterAction, Host, Hosts, StatusBar, WorktreeLocation, load,
-    managed_worktree_directory, patch_file, patch_file_where,
+    managed_worktree_directory, patch_file, patch_file_where, repository_root,
 };
 
 #[test]
@@ -9805,5 +9806,124 @@ async fn connections_phones_tri_state_is_preserved_across_load_and_patch() {
         fs_err::read_to_string(&connections_path)
             .unwrap()
             .contains("phones = true")
+    );
+}
+
+#[test]
+fn disabled_skills_load_from_config_toml_as_global_and_per_project_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let defaults = load(&path).unwrap();
+    assert!(defaults.disabled_skills.is_empty());
+    assert!(defaults.disabled_skills_by_project.is_empty());
+
+    let config = patch_file(
+        &path,
+        json!({
+            "disabledSkills": ["plan", " ship "],
+            "disabledSkillsByProject": {"/home/user/projects/demo": ["brief"]},
+        }),
+    )
+    .unwrap();
+    assert_eq!(config.disabled_skills, ["plan", " ship "]);
+    assert_eq!(
+        config.disabled_skills_by_project["/home/user/projects/demo"],
+        ["brief"]
+    );
+    let text = fs_err::read_to_string(&path).unwrap();
+    assert!(text.contains("disabledSkills = ["), "{text}");
+    assert!(text.contains("[disabledSkillsByProject]"), "{text}");
+    let reloaded = load(&path).unwrap();
+    assert_eq!(reloaded.disabled_skills, config.disabled_skills);
+    assert_eq!(
+        reloaded.disabled_skills_by_project,
+        config.disabled_skills_by_project
+    );
+    assert_eq!(json!(reloaded)["disabledSkills"], json!(["plan", " ship "]));
+}
+
+#[test]
+fn disabled_skills_for_unions_global_and_the_repository_root_project_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs_err::create_dir_all(repo.join(".git")).unwrap();
+    let nested = repo.join("crates/app");
+    fs_err::create_dir_all(&nested).unwrap();
+    let root = repository_root(&nested).unwrap();
+    assert_eq!(root, fs_err::canonicalize(&repo).unwrap());
+
+    let config = Config {
+        disabled_skills: vec!["plan".into(), " ship ".into(), "plan".into(), "".into()],
+        disabled_skills_by_project: BTreeMap::from([
+            (
+                repo.to_string_lossy().into_owned(),
+                vec!["brief".into(), "ship".into()],
+            ),
+            ("/elsewhere/repo".into(), vec!["other".into()]),
+        ]),
+        ..Config::default()
+    };
+    assert_eq!(config.global_disabled_skills(), ["plan", "ship"]);
+    assert_eq!(
+        config.project_disabled_skills_for(&nested),
+        ["brief", "ship"]
+    );
+    assert_eq!(
+        config.disabled_skills_for(&nested),
+        ["brief", "plan", "ship"]
+    );
+    assert_eq!(
+        config.disabled_skills_for(Path::new("/not/a/repo")),
+        ["plan", "ship"]
+    );
+    // Outside a repository only the global list applies, even for the key itself.
+    let outside = Config {
+        disabled_skills_by_project: BTreeMap::from([("/not/a/repo".into(), vec!["brief".into()])]),
+        ..Config::default()
+    };
+    assert!(
+        outside
+            .disabled_skills_for(Path::new("/not/a/repo"))
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_linked_worktree_inherits_its_repositorys_disabled_skills_by_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs_err::create_dir_all(repo.join(".git/worktrees/feature")).unwrap();
+    fs_err::create_dir_all(repo.join("src")).unwrap();
+    fs_err::write(repo.join(".git/worktrees/feature/commondir"), "../..").unwrap();
+    let worktree = dir.path().join("repo-feature");
+    fs_err::create_dir_all(worktree.join("src")).unwrap();
+    fs_err::write(
+        worktree.join(".git"),
+        format!(
+            "gitdir: {}\n",
+            repo.join(".git/worktrees/feature").display()
+        ),
+    )
+    .unwrap();
+
+    let repo_root = fs_err::canonicalize(&repo).unwrap();
+    let worktree_root = repository_root(&worktree).unwrap();
+    assert_eq!(
+        worktree_root, repo_root,
+        "a worktree resolves to the primary checkout"
+    );
+    assert_eq!(repository_root(&worktree.join("src")).unwrap(), repo_root);
+
+    let config = Config {
+        disabled_skills: vec!["plan".into()],
+        disabled_skills_by_project: BTreeMap::from([(
+            repo_root.to_string_lossy().into_owned(),
+            vec!["brief".into()],
+        )]),
+        ..Config::default()
+    };
+    assert_eq!(
+        config.disabled_skills_for(&worktree.join("src")),
+        ["brief", "plan"]
     );
 }

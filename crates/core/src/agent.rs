@@ -45,6 +45,9 @@ pub(crate) struct TurnShape {
     effort: String,
     window: u64,
     warp_styling: bool,
+    /// `Config::disabled_skills_for(thread.cwd)`: a change starts a new
+    /// session at the thread's next turn so disabled skills leave its prompt.
+    disabled_skills: Vec<String>,
     page_replies: bool,
     daily: bool,
     rich_html_briefs: bool,
@@ -92,6 +95,7 @@ impl TurnShape {
             effort: thread.effort.clone(),
             window: thread.context_window.unwrap_or(thread.window),
             warp_styling: config.warp_styling,
+            disabled_skills: config.disabled_skills_for(Path::new(&thread.cwd)),
             page_replies: config.page_replies,
             daily: config.daily,
             rich_html_briefs: config.briefs.rich_html,
@@ -1774,6 +1778,7 @@ impl Agent {
             } else {
                 crate::tools::optional_skills(config)
             },
+            disabled_skills: shape.disabled_skills.clone(),
             read_only,
             web_search: if external_team {
                 None

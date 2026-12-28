@@ -3032,6 +3032,7 @@ const SHARED_CLIENT_CONFIG_KEYS: &[&str] = &[
     "composer",
     "sendAfterTurn",
     "warpStyling",
+    "disabledSkills",
     "nudge",
     "pigeonPost",
 ];
@@ -7584,7 +7585,14 @@ async fn thread_context(core: &Core, params: &Value) -> Result<Value> {
         .context("A thread is required")?;
     let thread = core.state.store.lock().thread(thread_id)?;
     crate::legacy::require_local(&thread, "Reading the thread's instructions and skills")?;
-    let optional = crate::tools::optional_skills(&core.state.config.lock());
+    let (optional, disabled_global, disabled_project) = {
+        let config = core.state.config.lock();
+        (
+            crate::tools::optional_skills(&config),
+            config.global_disabled_skills(),
+            config.project_disabled_skills_for(Path::new(&thread.cwd)),
+        )
+    };
     let executor = river_pilot_harness::ops::LocalExecutor::new(
         core.state.root.join("captures").join(thread_id),
         crate::user_context::skill_roots(),
@@ -7592,7 +7600,24 @@ async fn thread_context(core: &Core, params: &Value) -> Result<Value> {
     );
     let discovery =
         river_pilot_harness::ops::Executor::discover(&executor, Path::new(&thread.cwd)).await?;
-    let skills = river_pilot_harness::skills::with_optional(discovery.skills, &optional)?;
+    let discovered = river_pilot_harness::skills::with_optional(discovery.skills, &optional)?;
+    let skills: Vec<Value> = discovered
+        .into_iter()
+        .map(|skill| {
+            let global = disabled_global.contains(&skill.name);
+            let project = disabled_project.contains(&skill.name);
+            let disabled_by = match (global, project) {
+                (true, true) => json!("both"),
+                (true, false) => json!("global"),
+                (false, true) => json!("project"),
+                (false, false) => Value::Null,
+            };
+            let mut value = serde_json::to_value(&skill)?;
+            value["disabled"] = json!(global || project);
+            value["disabledBy"] = disabled_by;
+            Ok(value)
+        })
+        .collect::<Result<Vec<_>>>()?;
     let docs: Vec<Value> = river_pilot_harness::context::with_global(
         Some(&crate::user_context::agents_md()),
         discovery.docs,

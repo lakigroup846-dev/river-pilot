@@ -377,6 +377,7 @@ fn settings(dir: &std::path::Path) -> Settings {
         sampling_steer: SamplingSteer::Splice,
         heartbeat: Duration::from_secs(600),
         optional_skills: Vec::new(),
+        disabled_skills: Vec::new(),
         web_search: None,
         read_only: false,
         release_after: None,
@@ -1371,6 +1372,58 @@ impl Host for WorkspaceHost {
     fn policy(&self) -> Policy {
         Policy::default()
     }
+}
+
+#[tokio::test]
+async fn disabled_skills_leave_the_prompt_and_skill_use_reports_them_disabled() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["secret-probe", "visible-probe"] {
+        let dir = root.path().join(".agents/skills").join(name);
+        fs_err::create_dir_all(&dir).unwrap();
+        fs_err::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {name} skill\n---\n{name} body\n"),
+        )
+        .unwrap();
+    }
+    let mut configured = settings(root.path());
+    configured.disabled_skills = vec!["secret-probe".into()];
+    let client = Scripted::new(vec![
+        vec![call(
+            "blocked",
+            "skill_use",
+            json!({"name": "secret-probe"}),
+        )],
+        vec![assistant("Done")],
+    ]);
+    let host = Arc::new(TestHost {
+        approve: true,
+        approvals: Mutex::new(vec![]),
+        calls: Mutex::new(vec![]),
+        policy: Policy::default(),
+    });
+    let (send, mut receive) = mpsc::channel(256);
+    let handle = spawn(configured, History::default(), client.clone(), host, send);
+    say(&handle, "Load the secret skill").await;
+    let events = drain_until(&mut receive, idle).await;
+    assert!(matches!(events.last(), Some(Event::Status(Status::Idle))));
+    let outs = outputs(&events);
+    let blocked = outs
+        .iter()
+        .find(|(id, _)| id == "blocked")
+        .expect("skill_use returned a tool result");
+    assert!(
+        blocked.1.contains("disabled in disabledSkills"),
+        "{}",
+        blocked.1
+    );
+    let requests = client.requests.lock();
+    assert!(requests[0].instructions.contains("visible-probe"));
+    assert!(
+        !requests[0].instructions.contains("secret-probe"),
+        "{}",
+        requests[0].instructions
+    );
 }
 
 #[tokio::test]

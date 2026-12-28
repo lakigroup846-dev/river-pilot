@@ -66,6 +66,9 @@ pub struct Settings {
     pub heartbeat: Duration,
     /// Optional built-in skills to list, by name (`skills::with_optional`).
     pub optional_skills: Vec<String>,
+    /// Skill names to omit from the listed skills and `skill_use`
+    /// (`Config::disabled_skills_for`).
+    pub disabled_skills: Vec<String>,
     /// Offer only reads confined to `cwd`, the skills under `cwd`, and the
     /// host's tools (`tools::available`, `tools::confine`).
     pub read_only: bool,
@@ -1861,6 +1864,19 @@ impl Loop {
         }
         let mut body = text;
         for skill in &skills {
+            if self
+                .settings
+                .disabled_skills
+                .iter()
+                .any(|name| name.trim() == skill.name)
+            {
+                self.emit(Event::Error(format!(
+                    "the skill {} is disabled in disabledSkills",
+                    skill.name
+                )))
+                .await;
+                continue;
+            }
             match self.executor.read_skill(&skill.path).await {
                 Ok(content) => {
                     body.push_str(&format!(
@@ -2191,6 +2207,7 @@ fn build_workspace_context(
             }
         }
     };
+    let skills = crate::skills::without_disabled(skills, &settings.disabled_skills);
     let docs = context::with_global(
         settings.global_agents_md.as_deref(),
         if executor.is_confined() {
@@ -2886,13 +2903,26 @@ impl Loop {
                         let cwd = self.settings.cwd.clone();
                         let skill = match &operation {
                             Operation::SkillUse { name } => Some(
-                                self.skills
+                                if self
+                                    .settings
+                                    .disabled_skills
                                     .iter()
-                                    .find(|skill| &skill.name == name)
-                                    .cloned()
-                                    .ok_or_else(|| {
-                                        format!("no skill named {name}; use a listed skill name")
-                                    }),
+                                    .any(|disabled| disabled.trim() == name.as_str())
+                                {
+                                    Err(format!(
+                                        "the skill {name} is disabled in disabledSkills; enable it in config.toml or the Skills list to use it"
+                                    ))
+                                } else {
+                                    self.skills
+                                        .iter()
+                                        .find(|skill| &skill.name == name)
+                                        .cloned()
+                                        .ok_or_else(|| {
+                                            format!(
+                                                "no skill named {name}; use a listed skill name"
+                                            )
+                                        })
+                                },
                             ),
                             _ => None,
                         };
@@ -4086,6 +4116,7 @@ mod tests {
                 sampling_steer: SamplingSteer::Splice,
                 heartbeat: Duration::from_secs(600),
                 optional_skills: Vec::new(),
+                disabled_skills: Vec::new(),
                 read_only: false,
                 web_search: None,
                 release_after: None,

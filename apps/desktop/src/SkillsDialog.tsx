@@ -21,17 +21,21 @@ export function contextSummary({
   loaded,
   attached,
   ownerOffline,
+  disabled = 0,
 }: {
   context: ThreadContext | undefined;
   /** Unknown until the thread's stats arrive. */
   loaded: number | undefined;
   attached: number;
   ownerOffline: boolean;
+  /** Skills disabled in `disabledSkills`, still listed in the dialog. */
+  disabled?: number;
 }) {
   if (ownerOffline) return 'owner offline';
   if (!context) return '';
   return [
     `${context.skills.length} skills`,
+    disabled > 0 && `${disabled} disabled`,
     loaded !== undefined && `${loaded} loaded`,
     attached > 0 && `${attached} attached`,
     context.invalidSkills.length > 0 && `${context.invalidSkills.length} invalid`,
@@ -51,6 +55,9 @@ export function SkillsDialog({
   read,
   attached,
   ownerOffline,
+  disabledSkills = [],
+  projectDisabledSkills = [],
+  onToggleSkill,
   open,
   close,
 }: {
@@ -61,6 +68,12 @@ export function SkillsDialog({
   /** Skills the draft names with `/`. */
   attached: readonly Skill[];
   ownerOffline: boolean;
+  /** Skill names disabled in `disabledSkills`, shown in the list marked disabled. */
+  disabledSkills?: readonly string[];
+  /** Skill names disabled by this project's `disabledSkillsByProject` entry. */
+  projectDisabledSkills?: readonly string[];
+  /** Turns a skill on or off in `disabledSkills`; omitted by read-only callers. */
+  onToggleSkill?(name: string, disable: boolean): void;
   /** Opens a file in the workspace pane. */
   open(path: string): void;
   close(): void;
@@ -81,6 +94,8 @@ export function SkillsDialog({
   }, []);
   const { docs, skills, invalidSkills } = context ?? { docs: [], skills: [], invalidSkills: [] };
   const active = new Set([...read, ...attached.map((skill) => skill.path)]);
+  const disabled = new Set(disabledSkills);
+  const projectDisabled = new Set(projectDisabledSkills);
   const ordered = [...skills].sort(
     (a, b) => Number(active.has(b.path)) - Number(active.has(a.path)),
   );
@@ -151,22 +166,58 @@ export function SkillsDialog({
               <small>always · {Math.ceil(doc.bytes / 1024)} KiB</small>
             </li>
           ))}
-          {ordered.map((skill) => (
-            <li key={skill.path} className={active.has(skill.path) ? 'loaded' : 'idle'}>
-              <span className={`status-dot ${active.has(skill.path) ? 'loaded' : 'idle'}`} />
-              <button
-                type="button"
-                title={skill.description}
-                onClick={() => openSkillClicked(skill.path)}
+          {ordered.map((skill) => {
+            const isDisabled = disabled.has(skill.name);
+            const projectOff = projectDisabled.has(skill.name);
+            const loaded = active.has(skill.path);
+            return (
+              <li
+                key={skill.path}
+                className={isDisabled ? 'disabled' : loaded ? 'loaded' : 'idle'}
               >
-                {skill.name}
-              </button>
-              <small>{skill.path}</small>
-              <small>
-                {read.has(skill.path) ? 'loaded' : active.has(skill.path) ? 'selected' : 'idle'}
-              </small>
-            </li>
-          ))}
+                <span
+                  className={`status-dot ${isDisabled ? 'off' : loaded ? 'loaded' : 'idle'}`}
+                />
+                <button
+                  type="button"
+                  title={skill.description}
+                  onClick={() => openSkillClicked(skill.path)}
+                >
+                  {skill.name}
+                </button>
+                <small>{skill.path}</small>
+                {onToggleSkill && (
+                  <button
+                    type="button"
+                    role="switch"
+                    className="skill-toggle"
+                    aria-checked={!isDisabled}
+                    aria-label={`${isDisabled ? 'Enable' : 'Disable'} skill ${skill.name}`}
+                    disabled={projectOff}
+                    title={
+                      projectOff
+                        ? 'Disabled for this project in config.toml (disabledSkillsByProject)'
+                        : isDisabled
+                          ? 'Disabled in config.toml (disabledSkills). Turn on to let the agent list and use it.'
+                          : 'Turn off to hide this skill from the agent and completions'
+                    }
+                    onClick={() => onToggleSkill(skill.name, !isDisabled)}
+                  />
+                )}
+                <small>
+                  {projectOff
+                    ? 'disabled · project'
+                    : isDisabled
+                      ? 'disabled'
+                      : read.has(skill.path)
+                        ? 'loaded'
+                        : loaded
+                          ? 'selected'
+                          : 'idle'}
+                </small>
+              </li>
+            );
+          })}
           {invalidSkills.map((invalid) => (
             <li key={invalid.path} className="invalid">
               <span className="status-dot failed" />

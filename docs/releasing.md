@@ -340,7 +340,7 @@ The **River Pilot** workflow (`.github/workflows/river-pilot.yml`) runs two requ
 every pull request and merge queue group, on GitHub-hosted Ubuntu runners:
 **Linux checks** (Rust
 formatting, manifests, Clippy and tests, the tests under cargo-nextest on the
-organization's 8-core runner `x64-8c-32gb`; the frontend's type check, lint
+GitHub-hosted `ubuntu-latest`; the frontend's type check, lint
 and tests; the third-party notices; the release scripts' tests) and **macOS
 check** (`scripts/check-macos.sh`), plus an advisory **Windows check** on `windows-latest`. A push to `main` skips both required checks: `main` moves through the merge queue, whose group ran them on
 the same commit. It keeps their Cargo caches warm instead (**Cargo cache**

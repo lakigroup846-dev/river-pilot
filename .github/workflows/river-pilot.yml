@@ -82,12 +82,12 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          # The organization's 8-core larger runner (8 vCPU, 32 GB, a
-          # 290 GB disk with 230 GB free): cargo-nextest runs the tests a
-          # process each, eight at once.
+          # GitHub-hosted `ubuntu-latest`: the organization's 8-core larger
+          # runner (`x64-8c-32gb`) is unavailable. cargo-nextest runs the
+          # tests a process each, as many at once as the runner has cores.
           - part: rust
             name: Rust tests
-            runner: x64-8c-32gb
+            runner: ubuntu-latest
           - part: clippy
             name: Clippy
             runner: ubuntu-latest
